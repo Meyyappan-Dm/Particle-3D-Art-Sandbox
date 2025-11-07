@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Interactive Particle & 3D Art Sandbox</title>
+  <style>
+    :root{
+      --bg:#0b1020;--panel:#0f1724;--accent:#7c3aed;--muted:#9aa4bf;--glass:rgba(255,255,255,0.03);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    body{background:linear-gradient(180deg,var(--bg),#071025);color:#e6eef8;display:flex;flex-direction:column;gap:12px;padding:18px}
+    .wrap{width:100%;max-width:1200px;margin:0 auto;display:flex;gap:12px}
+    .panel{width:320px;background:linear-gradient(180deg,var(--glass), rgba(255,255,255,0.02));border-radius:12px;padding:14px;border:1px solid rgba(255,255,255,0.03)}
+    .stage{flex:1;min-height:640px;background:transparent;border-radius:12px;overflow:hidden;position:relative}
+    .controls h3{margin:0 0 8px 0;font-size:15px}
+    .row{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+    label{font-size:13px;color:var(--muted)}
+    input[type=range]{width:100%}
+    button{background:var(--panel);border:1px solid rgba(255,255,255,0.03);padding:8px 10px;border-radius:8px;color:var(--muted);cursor:pointer}
+    .btn-primary{background:linear-gradient(90deg,var(--accent),#3b82f6);color:white;border:none}
+    .small{padding:6px 8px;font-size:13px}
+    .footer{font-size:13px;color:var(--muted);margin-top:6px}
+    canvas{display:block;width:100%;height:100%;}
+    .topbar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:6px}
+    .muted{color:var(--muted);font-size:13px}
+    select, input[type=color]{background:var(--panel);border:1px solid rgba(255,255,255,0.03);padding:6px;border-radius:8px;color:var(--muted)}
+    .about{font-size:13px;color:var(--muted);margin-top:8px}
+    .split{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .credits{font-size:12px;color:#7f8aa3;margin-top:10px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="panel controls">
+      <div class="topbar">
+        <h3>Interactive Art Sandbox</h3>
+        <div class="muted">Pure HTML/CSS/JS</div>
+      </div>
+
+      <div class="row">
+        <label style="flex:1">Mode</label>
+        <select id="modeSelect">
+          <option value="draw">Draw (emit particles)</option>
+          <option value="spawn">Spawn (click to create)</option>
+          <option value="flow">Flow (continuous attract/repel)</option>
+        </select>
+      </div>
+
+      <div class="row">
+        <label style="flex:1">Brush Size</label>
+        <input id="brush" type="range" min="2" max="80" value="20">
+      </div>
+
+      <div class="row">
+        <label style="flex:1">Particle Size</label>
+        <input id="pSize" type="range" min="1" max="18" value="6">
+      </div>
+
+      <div class="row">
+        <label style="flex:1">Spawn Rate</label>
+        <input id="rate" type="range" min="1" max="120" value="30">
+      </div>
+
+      <div class="row">
+        <label style="flex:1">Gravity</label>
+        <input id="gravity" type="range" min="-2" max="4" step="0.1" value="0">
+      </div>
+
+      <div class="row">
+        <label style="flex:1">Friction</label>
+        <input id="friction" type="range" min="0" max="0.999" step="0.001" value="0.96">
+      </div>
+
+      <div class="row">
+        <label style="flex:1">Color</label>
+        <input id="color" type="color" value="#7c3aed">
+      </div>
+
+      <div class="row split">
+        <button id="toggle3d" class="small">Toggle 3D BG</button>
+        <button id="clearBtn" class="small">Clear</button>
+      </div>
+
+      <div class="row split">
+        <button id="pauseBtn" class="small">Pause</button>
+        <button id="screenshotBtn" class="small">Export PNG</button>
+      </div>
+
+      <div class="about">Click & drag on the stage to draw. Use 'Spawn' to add bursts on click. 'Flow' creates attract/repel behavior. Toggle 3D adds a subtle Three.js background.</div>
+      <div class="credits">Built with Canvas & Three.js (optional). Resize window to adapt.</div>
+    </div>
+
+    <div class="stage" id="stage">
+      <!-- 2D canvas sits on top; threejs below when enabled -->
+      <div id="threeContainer" style="position:absolute;inset:0;z-index:0;pointer-events:none;display:none"></div>
+      <canvas id="canvas2d" style="position:absolute;inset:0;z-index:2"></canvas>
+      <canvas id="canvasOverlay" style="position:absolute;inset:0;z-index:3;pointer-events:none"></canvas>
+    </div>
+  </div>
+
+<script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+<script>
+/* Interactive Particle & 3D Art Sandbox
+   - Pure HTML/CSS/JS single-file app
+   - 2D particle simulation with mouse interactions
+   - Optional Three.js animated background
+   - Features: draw mode, spawn, flow, gravity, friction, color, export
+*/
+
+// --- Helpers ---
+const qs = s => document.querySelector(s);
+const qsa = s => document.querySelectorAll(s);
+
+// DOM
+const canvas = qs('#canvas2d');
+const overlay = qs('#canvasOverlay');
+const threeContainer = qs('#threeContainer');
+const modeSelect = qs('#modeSelect');
+const brush = qs('#brush');
+const pSize = qs('#pSize');
+const rate = qs('#rate');
+const gravityRange = qs('#gravity');
+const frictionRange = qs('#friction');
+const colorInput = qs('#color');
+const toggle3dBtn = qs('#toggle3d');
+const clearBtn = qs('#clearBtn');
+const pauseBtn = qs('#pauseBtn');
+const screenshotBtn = qs('#screenshotBtn');
+
+let ctx = canvas.getContext('2d');
+let ovCtx = overlay.getContext('2d');
+let W = 800, H = 600;
+let dpr = window.devicePixelRatio || 1;
+
+function setSize(){
+  const rect = qs('#stage').getBoundingClientRect();
+  W = rect.width; H = rect.height;
+  canvas.width = Math.floor(W * dpr); canvas.height = Math.floor(H * dpr);
+  overlay.width = Math.floor(W * dpr); overlay.height = Math.floor(H * dpr);
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  overlay.style.width = W + 'px'; overlay.style.height = H + 'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ovCtx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize', setSize);
+setSize();
+
+// --- Particle system ---
+class Particle{
+  constructor(x,y, vx=0, vy=0, size=4, color='#fff'){
+    this.x = x; this.y = y; this.vx = vx; this.vy = vy;
+    this.size = size; this.color = color; this.life = 1; this.age = 0;
+    this.hue = Math.random()*360;
+  }
+  update(dt){
+    this.vy += gravity * dt;
+    this.vx *= friction;
+    this.vy *= friction;
+    this.x += this.vx * dt * 60;
+    this.y += this.vy * dt * 60;
+    this.age += dt;
+    if(this.age > 10) this.life = 0;
+    // bounce off edges
+    if(this.x < 0){ this.x = 0; this.vx *= -0.6; }
+    if(this.x > W){ this.x = W; this.vx *= -0.6; }
+    if(this.y < 0){ this.y = 0; this.vy *= -0.6; }
+    if(this.y > H){ this.y = H; this.vy *= -0.6; }
+  }
+  draw(ctx){
+    ctx.beginPath();
+    ctx.fillStyle = this.color;
+    ctx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+    ctx.fill();
+  }
+}
+
+let particles = [];
+let lastTime = performance.now();
+let running = true;
+let gravity = parseFloat(gravityRange.value);
+let friction = parseFloat(frictionRange.value);
+
+// Settings read helpers
+function readSettings(){
+  gravity = parseFloat(gravityRange.value);
+  friction = parseFloat(frictionRange.value);
+}
+
+// Mouse interaction
+let isDrawing = false;
+let mouse = { x: W/2, y: H/2, px:0, py:0 };
+canvas.addEventListener('pointerdown', (e)=>{ isDrawing = true; canvas.setPointerCapture(e.pointerId); updateMouse(e); if(modeSelect.value==='spawn') spawnBurst(e.clientX - canvas.getBoundingClientRect().left, e.clientY - canvas.getBoundingClientRect().top); });
+canvas.addEventListener('pointerup', (e)=>{ isDrawing = false; canvas.releasePointerCapture && canvas.releasePointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', (e)=>{ updateMouse(e); if(isDrawing && modeSelect.value==='draw'){ emitAlongStroke(); } });
+
+function updateMouse(e){
+  const r = canvas.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left);
+  mouse.y = (e.clientY - r.top);
+}
+
+function emitAlongStroke(){
+  const dist = Math.hypot(mouse.x - mouse.px, mouse.y - mouse.py);
+  const step = Math.max(1, brush.value/6);
+  if(dist < step) return emitParticle(mouse.x, mouse.y, (mouse.x-mouse.px)*0.5, (mouse.y-mouse.py)*0.5);
+  const steps = Math.floor(dist/step);
+  for(let i=0;i<steps;i++){
+    const t = i/steps;
+    const x = mouse.px + (mouse.x-mouse.px)*t;
+    const y = mouse.py + (mouse.y-mouse.py)*t;
+    emitParticle(x,y,(Math.random()-0.5)*2,(Math.random()-0.5)*2);
+  }
+  mouse.px = mouse.x; mouse.py = mouse.y;
+}
+
+function emitParticle(x,y,vx=0,vy=0){
+  const size = Number(pSize.value) * (0.5 + Math.random()*0.8);
+  const col = colorInput.value;
+  const p = new Particle(x,y,vx,vy,size,col);
+  particles.push(p);
+  // limit max
+  if(particles.length > 5000) particles.splice(0, particles.length-5000);
+}
+
+function spawnBurst(x,y){
+  const count = Math.max(6, Number(rate.value));
+  for(let i=0;i<count;i++){
+    const ang = Math.random()*Math.PI*2;
+    const speed = Math.random()*5 + 1;
+    emitParticle(x, y, Math.cos(ang)*speed, Math.sin(ang)*speed);
+  }
+}
+
+// Flow mode: attract/repel
+let flowMode = 'attract';
+function applyFlow(dt){
+  const mx = mouse.x, my = mouse.y;
+  particles.forEach(p=>{
+    const dx = mx - p.x; const dy = my - p.y; const d2 = dx*dx+dy*dy + 0.001;
+    const d = Math.sqrt(d2);
+    const force = (flowMode==='attract') ? 200 / d2 : -200 / d2;
+    p.vx += (dx/d)*force*dt*0.02;
+    p.vy += (dy/d)*force*dt*0.02;
+  });
+}
+
+// Animation loop
+function frame(t){
+  if(!running){ requestAnimationFrame(frame); lastTime = t; return; }
+  const dt = Math.min(0.05, (t-lastTime)/1000);
+  lastTime = t;
+  readSettings();
+
+  // clear with slight trail
+  ctx.clearRect(0,0,W,H);
+  // optional soft trail overlay
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.fillRect(0,0,W,H);
+
+  // auto emit in spawn-flow modes
+  if(modeSelect.value === 'flow'){ if(isDrawing) { /* drawing toggles flow center */ } applyFlow(dt); }
+  if(modeSelect.value === 'spawn' && isDrawing){ spawnBurst(mouse.x, mouse.y); }
+  if(modeSelect.value === 'draw' && isDrawing){ /* handled in pointermove */ }
+
+  // update and draw particles
+  for(let i=particles.length-1;i>=0;i--){
+    const p = particles[i];
+    p.size = Number(pSize.value);
+    p.update(dt);
+    // fade color by age
+    const alpha = Math.max(0.05, 1 - p.age*0.2);
+    // draw with additive glow
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = hexToRgba(p.color, alpha);
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    if(p.life <= 0){ particles.splice(i,1); }
+  }
+
+  // overlay diagnostics
+  ovCtx.clearRect(0,0,W,H);
+  ovCtx.fillStyle = 'rgba(255,255,255,0.02)';
+  ovCtx.fillRect(6,6,140,28);
+  ovCtx.fillStyle = '#cbd6e8';
+  ovCtx.font = '12px system-ui';
+  ovCtx.fillText(`Particles: ${particles.length}`, 14, 24);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Utility: hex to rgba
+function hexToRgba(hex, a=1){
+  const c = hex.replace('#','');
+  const r = parseInt(c.substring(0,2),16);
+  const g = parseInt(c.substring(2,4),16);
+  const b = parseInt(c.substring(4,6),16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+// Controls
+clearBtn.addEventListener('click', ()=>{ particles.length = 0; ctx.clearRect(0,0,W,H); });
+pauseBtn.addEventListener('click', ()=>{ running = !running; pauseBtn.textContent = running ? 'Pause' : 'Resume'; });
+
+screenshotBtn.addEventListener('click', ()=>{
+  // merge 2d canvas with threejs (if visible) by drawing to temporary canvas
+  const tmp = document.createElement('canvas');
+  tmp.width = canvas.width; tmp.height = canvas.height;
+  const tctx = tmp.getContext('2d');
+  // draw threejs background if exists
+  if(threeRenderer && threeVisible){
+    tctx.drawImage(threeRenderer.domElement, 0, 0, tmp.width, tmp.height);
+  }
+  tctx.drawImage(canvas, 0, 0, tmp.width, tmp.height);
+  const url = tmp.toDataURL('image/png');
+  const a = document.createElement('a'); a.href = url; a.download = 'art.png'; a.click();
+});
+
+// Toggle 3D background (Three.js)
+let threeVisible = false;
+let threeRenderer, threeScene, threeCamera, threeParticles;
+
+async function initThree(){
+  // basic starfield with points
+  threeRenderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+  threeRenderer.setSize(W * dpr, H * dpr, false);
+  threeRenderer.domElement.style.width = W + 'px';
+  threeRenderer.domElement.style.height = H + 'px';
+  threeRenderer.domElement.style.transform = 'scale(1)';
+  threeContainer.appendChild(threeRenderer.domElement);
+
+  threeScene = new THREE.Scene();
+  threeCamera = new THREE.PerspectiveCamera(50, W / H, 0.1, 1000);
+  threeCamera.position.z = 120;
+
+  const geometry = new THREE.BufferGeometry();
+  const count = 1500;
+  const positions = new Float32Array(count * 3);
+  for(let i=0;i<count;i++){
+    positions[i*3+0] = (Math.random()-0.5) * 400;
+    positions[i*3+1] = (Math.random()-0.5) * 200;
+    positions[i*3+2] = (Math.random()-0.5) * 300;
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({ size: 1.8, color: 0xffffff, opacity: 0.6, transparent: true });
+  threeParticles = new THREE.Points(geometry, mat);
+  threeScene.add(threeParticles);
+
+  // subtle fog and background
+  threeScene.fog = new THREE.FogExp2(0x000010, 0.0008);
+
+  // animate
+  function threeAnimate(){
+    if(!threeVisible) return;
+    threeParticles.rotation.y += 0.0008;
+    threeParticles.rotation.x += 0.0002;
+    threeRenderer.render(threeScene, threeCamera);
+    requestAnimationFrame(threeAnimate);
+  }
+  threeAnimate();
+}
+
+toggle3dBtn.addEventListener('click', async ()=>{
+  threeVisible = !threeVisible;
+  threeContainer.style.display = threeVisible ? 'block' : 'none';
+  if(threeVisible && !threeRenderer){ await initThree(); }
+});
+
+// Auto-spawn loop for 'draw' continuous emission
+setInterval(()=>{
+  if(modeSelect.value === 'draw' && isDrawing){
+    const r = Number(rate.value);
+    for(let i=0;i<r/6;i++) emitAlongStroke();
+  }
+}, 60);
+
+// Ensure mouse previous position is set
+canvas.addEventListener('pointerdown', (e)=>{ mouse.px = mouse.x; mouse.py = mouse.y; });
+
+// Keyboard shortcuts
+window.addEventListener('keydown', (e)=>{
+  if(e.key === 'c') particles.length = 0;
+  if(e.key === ' ') { running = !running; pauseBtn.textContent = running ? 'Pause' : 'Resume'; }
+});
+
+// Init: small starter burst
+for(let i=0;i<80;i++) spawnBurst(W/2 + (Math.random()-0.5)*200, H/2 + (Math.random()-0.5)*120);
+
+</script>
+</body>
+</html>
